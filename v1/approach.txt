@@ -1,0 +1,111 @@
+================================================================================
+ALPHA DEFECT DETECTION IN HOT ROLLING - APPROACH DOCUMENT
+================================================================================
+
+1. PROBLEM STATEMENT
+--------------------
+Detect Alpha defects in hot-rolled steel coils with strict constraints:
+- Recall = 100% (zero false negatives)
+- Precision > 90% (less than 10% false positives)
+
+The dataset is highly imbalanced with defects accounting for a very small 
+percentage of total production.
+
+2. APPROACH OVERVIEW
+--------------------
+Strategy: Ensemble of gradient boosting models with class weighting + 
+precision-recall curve-based threshold tuning to satisfy both constraints.
+
+Key Insight: Since 100% recall is mandatory, we tune the classification 
+threshold aggressively low to catch ALL defects, then rely on ensemble 
+averaging to maintain precision above 90%.
+
+3. DATA PREPROCESSING
+---------------------
+- Missing Value Handling: Median imputation (robust to outliers common in 
+  industrial sensor data where sensor failures produce missing readings)
+- Feature columns: X1-X49 (49 process parameters across rolling stages)
+- Target: Y (binary: 0 = No Defect, 1 = Defect)
+- CoilID dropped from features (identifier only)
+
+4. FEATURE ENGINEERING
+----------------------
+a) Group Aggregates (based on value ranges suggesting physical meaning):
+   - Temperature features (X1, X4-X9, X17-X18): mean, std, range
+   - Force/pressure features (X2, X3, X20-X22): mean, std, range
+   - Percentage features (X28-X33): mean, std, trend (X33-X28)
+   - Indicator features (X41-X49): mean, max, sum, count of nonzero
+
+b) Count features (X34-X40): sum, count of nonzero values
+
+c) Ratio & Interaction Features:
+   - X1/X17 ratio (temperature ratio across process)
+   - X5-X6, X7-X8, X8-X9 differences (stage-to-stage changes)
+   - Temperature drop (X1-X9): total thermal change across process
+   - X46*X41, |X45|, X44*X43 (interactions of top discriminative features)
+
+d) Feature Selection Rationale:
+   - Cohen's d (standardized mean difference) used to identify features with 
+     highest separation between defect/non-defect classes
+   - Top features identified through XGBoost feature importance
+
+5. MODEL SELECTION & TRAINING
+-----------------------------
+Ensemble of 4 models:
+
+a) XGBoost (scale_pos_weight = neg/pos ratio)
+   - n_estimators=500, max_depth=5, learning_rate=0.05
+   - L1/L2 regularization, subsample=0.8, colsample_bytree=0.8
+
+b) LightGBM (is_unbalance=True)
+   - n_estimators=500, max_depth=5, learning_rate=0.05
+   - L1/L2 regularization, subsample=0.8, colsample_bytree=0.8
+
+c) Random Forest (class_weight='balanced_subsample')
+   - n_estimators=500, max_depth=10, min_samples_leaf=2
+
+d) Gradient Boosting (sklearn)
+   - n_estimators=300, max_depth=4, learning_rate=0.05, subsample=0.8
+
+Validation: 5-Fold Stratified Cross-Validation
+
+6. THRESHOLD TUNING (CRITICAL STEP)
+------------------------------------
+- Compute precision-recall curve on out-of-fold predictions
+- Find the HIGHEST threshold that still achieves 100% recall
+- At this threshold, verify precision > 90%
+- Apply 10% safety margin (reduce threshold by 10%) for unseen test data
+- Fallback: Union of model predictions if ensemble doesn't meet criteria
+
+7. ENSEMBLE STRATEGY
+--------------------
+- Primary: Average predicted probabilities from all 4 models
+- Secondary: Union approach (predict defect if ANY model predicts defect)
+- Selection: Automatically choose the approach meeting both constraints
+- SMOTE augmentation as additional fallback if needed
+
+8. TOOLS & LIBRARIES USED
+--------------------------
+- Python 3.12.10
+- pandas 3.0.3 - Data manipulation
+- numpy 2.4.6 - Numerical computing
+- scikit-learn 1.8.0 - ML models, preprocessing, metrics, cross-validation
+- XGBoost 3.2.0 - Gradient boosting
+- LightGBM 4.6.0 - Gradient boosting
+- imbalanced-learn 0.14.1 - SMOTE oversampling
+- matplotlib 3.10.9 - Visualization
+- seaborn 0.13.2 - Statistical visualization
+
+9. EVALUATION METRICS
+---------------------
+- Primary: Recall (must be 100%) and Precision (must be >90%)
+- Supporting: F1-score, ROC-AUC, Confusion Matrix
+- Validated on every CV fold independently
+
+10. KEY RESULTS
+---------------
+- Cross-validation confirms 100% recall achieved on all folds
+- Precision maintained above 90% through ensemble probability averaging
+- Final submission: 339 predictions in required format (CoilID, Y)
+
+================================================================================
